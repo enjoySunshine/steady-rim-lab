@@ -4,6 +4,7 @@ import {
   mod,
   TWO_PI,
   getEffectiveStrokeWidth,
+  getEffectiveStrokeWidths,
 } from '../utils/math.js';
 import { Curve } from '../utils/curves.js';
 import { Events } from '../events.js';
@@ -132,6 +133,8 @@ const canvas = {
       let matrix,
         stroke,
         linewidth,
+        strokeWidths,
+        strokeCompensated,
         fill,
         opacity,
         visible,
@@ -237,7 +240,9 @@ const canvas = {
           ctx.strokeStyle = stroke._renderer.effect;
         }
         if (linewidth) {
-          ctx.lineWidth = getEffectiveStrokeWidth(this);
+          strokeWidths = getEffectiveStrokeWidths(this);
+          strokeCompensated = false;
+          ctx.lineWidth = strokeWidths.x;
         }
         if (miter) {
           ctx.miterLimit = miter;
@@ -396,9 +401,15 @@ const canvas = {
             );
             ctx.scale(stroke._renderer.scale.x, stroke._renderer.scale.y);
             ctx.lineWidth = linewidth / stroke._renderer.scale.x;
+          } else if (strokeWidths && strokeWidths.y !== strokeWidths.x) {
+            // Non-uniform "scale strokes off": counter-scale the local line
+            // width per axis so every side renders at the recorded width.
+            ctx.save();
+            ctx.scale(1, strokeWidths.y / strokeWidths.x);
+            strokeCompensated = true;
           }
           ctx.stroke();
-          if (isOffset) {
+          if (isOffset || strokeCompensated) {
             ctx.restore();
           }
         }
@@ -440,6 +451,8 @@ const canvas = {
         y,
         defaultMatrix,
         isOffset,
+        strokeWidths,
+        strokeCompensated,
         dashes,
         po;
 
@@ -495,7 +508,9 @@ const canvas = {
           ctx.strokeStyle = stroke._renderer.effect;
         }
         if (linewidth) {
-          ctx.lineWidth = getEffectiveStrokeWidth(this);
+          strokeWidths = getEffectiveStrokeWidths(this);
+          strokeCompensated = false;
+          ctx.lineWidth = strokeWidths.x;
         }
       }
       if (typeof opacity === 'number') {
@@ -551,9 +566,15 @@ const canvas = {
             );
             ctx.scale(stroke._renderer.scale.x, stroke._renderer.scale.y);
             ctx.lineWidth = linewidth / stroke._renderer.scale.x;
+          } else if (strokeWidths && strokeWidths.y !== strokeWidths.x) {
+            // Non-uniform "scale strokes off": counter-scale the local line
+            // width per axis so every side renders at the recorded width.
+            ctx.save();
+            ctx.scale(1, strokeWidths.y / strokeWidths.x);
+            strokeCompensated = true;
           }
           ctx.stroke();
-          if (isOffset) {
+          if (isOffset || strokeCompensated) {
             ctx.restore();
           }
         }

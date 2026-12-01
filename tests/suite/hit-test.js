@@ -205,3 +205,116 @@ QUnit.test('Two#getShapesAtPoint respects options', function (assert) {
     'Scene group honours visibleOnly option.'
   );
 });
+
+QUnit.test(
+  'strokeAttenuation false keeps stroke, hit test and bounds on the recorded width under non-uniform scale',
+  function (assert) {
+    var two = new Two({ width: 400, height: 400, autostart: false });
+    // A 40x20 unstroked-fill rectangle, line width 8, pulled to 2x / 4x.
+    var badge = new Two.Rectangle(150, 110, 40, 20);
+    badge.noFill();
+    badge.stroke = 'red';
+    badge.linewidth = 8;
+    badge.strokeAttenuation = false;
+    badge.scale = new Two.Vector(2, 4);
+    two.add(badge);
+    two.update();
+
+    // The recorded line width must read back unchanged.
+    assert.strictEqual(
+      badge.linewidth,
+      8,
+      'Recorded line width is not rewritten by the transform.'
+    );
+
+    // Bounding box hugs the rendered stroke: geometry spans x 110..190 and
+    // y 70..150, the world-space half stroke is 4 on every side.
+    var rect = badge.getBoundingClientRect();
+    assert.deepEqual(
+      [rect.left, rect.top, rect.right, rect.bottom],
+      [106, 66, 194, 154],
+      'Bounding box matches the rendered stroke instead of the max-scale frame.'
+    );
+
+    // Blank points outside the red ink must not collect the badge.
+    assert.notOk(
+      badge.contains(150, 62),
+      'Blank space above the red top edge is not collected.'
+    );
+    assert.notOk(
+      badge.contains(102, 110),
+      'Blank space left of the red left edge is not collected.'
+    );
+    assert.notOk(
+      badge.contains(94, 110),
+      'The old oversized alignment frame edge is not collected.'
+    );
+
+    // Points on the red ink still collect.
+    assert.ok(badge.contains(150, 66), 'Red top edge is collected.');
+    assert.ok(badge.contains(108, 110), 'Red left edge is collected.');
+    assert.ok(badge.contains(150, 153), 'Red bottom ink is collected.');
+    assert.ok(badge.contains(191, 110), 'Red right ink is collected.');
+
+    // Interior stays empty because the rectangle has no fill.
+    assert.notOk(
+      badge.contains(150, 110),
+      'Unfilled interior is not collected.'
+    );
+  }
+);
+
+QUnit.test(
+  'strokeAttenuation true still scales stroke with a non-uniform transform',
+  function (assert) {
+    var two = new Two({ width: 400, height: 400, autostart: false });
+    var badge = new Two.Rectangle(150, 110, 40, 20);
+    badge.noFill();
+    badge.stroke = 'red';
+    badge.linewidth = 8;
+    badge.strokeAttenuation = true;
+    badge.scale = new Two.Vector(2, 4);
+    two.add(badge);
+    two.update();
+
+    var rect = badge.getBoundingClientRect();
+    // Half stroke scales per axis: x 8, y 16 around geometry 110..190 / 70..150.
+    assert.deepEqual(
+      [rect.left, rect.top, rect.right, rect.bottom],
+      [102, 54, 198, 166],
+      'Attenuating stroke keeps per-axis scaled bounds.'
+    );
+    assert.ok(badge.contains(150, 54), 'Scaled top stroke is collected.');
+    assert.ok(badge.contains(102, 110), 'Scaled left stroke is collected.');
+    assert.notOk(
+      badge.contains(94, 110),
+      'Point beyond the scaled stroke is not collected.'
+    );
+  }
+);
+
+QUnit.test(
+  'Unscaled strokeAttenuation false badge keeps original footprint',
+  function (assert) {
+    var two = new Two({ width: 400, height: 400, autostart: false });
+    var badge = new Two.Rectangle(100, 60, 40, 20);
+    badge.noFill();
+    badge.stroke = 'red';
+    badge.linewidth = 8;
+    badge.strokeAttenuation = false;
+    two.add(badge);
+    two.update();
+
+    var rect = badge.getBoundingClientRect();
+    assert.deepEqual(
+      [rect.left, rect.top, rect.right, rect.bottom],
+      [76, 46, 124, 74],
+      'Unscaled bounds are unchanged.'
+    );
+    assert.ok(badge.contains(100, 46), 'Top edge pixel is collected.');
+    assert.notOk(
+      badge.contains(100, 45),
+      'Pixel just above the top edge is not collected.'
+    );
+  }
+);

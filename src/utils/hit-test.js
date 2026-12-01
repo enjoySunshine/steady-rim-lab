@@ -352,6 +352,184 @@ function distanceToSegments(segments, x, y) {
   return Math.sqrt(minDistance);
 }
 
+/**
+ * Tests whether a point falls within the mitered stroke band of closed
+ * polygons in the polygons' own coordinate space. A point is inside the band
+ * when it is within the polygon expanded by `outerX/outerY` but not within
+ * the polygon eroded by `innerX/innerY`. Convex polygons use exact per-edge
+ * half-plane tests (sharp mitered joins); concave polygons fall back to a
+ * per-segment box band, which is robust around re-entrant corners. The
+ * per-axis radii keep the result exact under non-uniform transforms or a
+ * stroke resolved apart from them.
+ */
+function pointInPolygonBand(polygons, x, y, outerX, outerY, innerX, innerY) {
+  for (let i = 0; i < polygons.length; i++) {
+    const polygon = polygons[i];
+    if (!polygon || polygon.length < 3) {
+      continue;
+    }
+
+    if (isConvexPolygon(polygon)) {
+      if (!pointInsideOffsetPolygon(polygon, x, y, outerX, outerY)) {
+        continue;
+      }
+      // The eroded region is excluded strictly: points on its boundary still
+      // belong to the stroke band.
+      if (
+        innerX > 0 &&
+        innerY > 0 &&
+        pointInsideOffsetPolygon(polygon, x, y, -innerX, -innerY, true)
+      ) {
+        continue;
+      }
+      return true;
+    }
+
+    // Concave fallback: the outer reach is a per-segment box band, while the
+    // interior is the polygon itself, so re-entrant corners cannot erase a
+    // stroke that merely passes near another edge.
+    if (pointWithinSegmentBox(polygon, x, y, outerX, outerY)) {
+      if (
+        innerX <= 0 ||
+        innerY <= 0 ||
+        !pointInPolygons([polygon], x, y)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+// True when every turn of the polygon has the same winding sign.
+function isConvexPolygon(polygon) {
+  let sign = 0;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    const c = polygon[(i + 2) % polygon.length];
+    const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (cross > Number.EPSILON) {
+      if (sign < 0) return false;
+      sign = 1;
+    } else if (cross < -Number.EPSILON) {
+      if (sign > 0) return false;
+      sign = -1;
+    }
+  }
+  return true;
+}
+
+// True when the point is within the per-axis (L-infinity / box) band of any
+// polygon edge, measured against the supplied per-axis half widths. When
+// `strict` is true a point sitting exactly on the band boundary is excluded.
+function pointWithinSegmentBox(
+  polygon,
+  x,
+  y,
+  radiusX,
+  radiusY,
+  strict = false
+) {
+  const last = polygon.length - 1;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length] || polygon[last];
+
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lengthSq = dx * dx + dy * dy;
+    if (lengthSq <= Number.EPSILON) {
+      continue;
+    }
+
+    let t = ((x - a.x) * dx + (y - a.y) * dy) / lengthSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+
+    const closestX = a.x + t * dx;
+    const closestY = a.y + t * dy;
+    const withinX = strict
+      ? Math.abs(x - closestX) < radiusX
+      : Math.abs(x - closestX) <= radiusX;
+    const withinY = strict
+      ? Math.abs(y - closestY) < radiusY
+      : Math.abs(y - closestY) <= radiusY;
+    if (withinX && withinY) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// Point-in-polygon against a convex polygon expanded (positive radii) or
+// eroded (negative radii) by the given per-axis amounts. Each directed edge
+// gives an inward half-plane; the plane boundary is shifted by the edge
+// normal's share of the per-axis offset. The interior orientation is learned
+// from the polygon's centroid, so winding order does not matter and corners
+// stay mitered rather than rounded. Only valid for convex polygons. When
+// `strict` is true, points exactly on the shifted boundary are excluded.
+function pointInsideOffsetPolygon(
+  polygon,
+  x,
+  y,
+  radiusX,
+  radiusY,
+  strict = false
+) {
+  let centroidX = 0;
+  let centroidY = 0;
+  for (let j = 0; j < polygon.length; j++) {
+    centroidX += polygon[j].x;
+    centroidY += polygon[j].y;
+  }
+  centroidX /= polygon.length;
+  centroidY /= polygon.length;
+
+  // An expanded boundary includes points sitting exactly on it; an eroded
+  // boundary excludes them, so strict mode treats zero as outside.
+  const threshold = strict ? Number.EPSILON : -Number.EPSILON;
+
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+
+    const edgeX = b.x - a.x;
+    const edgeY = b.y - a.y;
+    // A normal to the directed edge.
+    const normalX = -edgeY;
+    const normalY = edgeX;
+    const normalLength = Math.sqrt(normalX * normalX + normalY * normalY);
+    if (normalLength <= Number.EPSILON) {
+      continue;
+    }
+    const unitX = normalX / normalLength;
+    const unitY = normalY / normalLength;
+
+    // Signed projection along the (un-normalized) normal.
+    const pointProjection = (x - a.x) * normalX + (y - a.y) * normalY;
+    const centroidProjection =
+      (centroidX - a.x) * normalX + (centroidY - a.y) * normalY;
+
+    // Shift the boundary by how much of each per-axis offset this normal
+    // picks up. The normal points toward the interior (verified below from the
+    // centroid), so a positive radius expands the polygon outward and a
+    // negative radius erodes it inward.
+    const normalOffset =
+      (radiusX * Math.abs(unitX) + radiusY * Math.abs(unitY)) * normalLength;
+    const interiorSign = centroidProjection >= 0 ? 1 : -1;
+
+    // Signed distance from the shifted boundary, measured toward the interior.
+    if (pointProjection * interiorSign + normalOffset <= threshold) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function hasVisibleFill(shape, override) {
   if (typeof override === 'boolean') {
     return override;
@@ -413,6 +591,7 @@ function boundsContains(rect, x, y, tolerance = 0) {
 export {
   buildPathHitParts,
   pointInPolygons,
+  pointInPolygonBand,
   distanceToSegments,
   hasVisibleFill,
   hasVisibleStroke,

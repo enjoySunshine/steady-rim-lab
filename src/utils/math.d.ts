@@ -78,6 +78,19 @@ declare module 'two.js/src/utils/math' {
     object: Path | Group,
     worldMatrix?: Matrix
   ): number;
+  /**
+   * @name Two.Utils.getEffectiveStrokeWidths
+   * @function
+   * @param {Path|Group} object - The object to calculate effective stroke widths for
+   * @param {Matrix} [worldMatrix] - The world transformation matrix. If not provided, will be calculated.
+   * @returns {Object} Per-axis local-space line widths (`x` and `y`).
+   * @description Calculate per-axis effective stroke widths so non-uniform
+   * scales are compensated independently when strokeAttenuation is false.
+   */
+  export function getEffectiveStrokeWidths(
+    object: Path | Group,
+    worldMatrix?: Matrix
+  ): { x: number; y: number };
   import { Matrix } from 'two.js/src/matrix';
   import { Shape, ShapeHitTestOptions } from 'two.js/src/shape';
   import { Path } from 'two.js/src/path';

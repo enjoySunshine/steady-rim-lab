@@ -513,7 +513,14 @@ const svg = {
       }
 
       if (this._flagLinewidth) {
-        changed['stroke-width'] = getEffectiveStrokeWidth(this);
+        if (this.strokeAttenuation === false) {
+          // Keep the recorded line width in world units on every side, even
+          // under non-uniform parent scales.
+          changed['stroke-width'] = this._linewidth;
+          changed['vector-effect'] = 'non-scaling-stroke';
+        } else {
+          changed['stroke-width'] = getEffectiveStrokeWidth(this);
+        }
       }
 
       if (this._flagOpacity) {
@@ -680,7 +687,14 @@ const svg = {
       }
 
       if (this._flagLinewidth) {
-        changed['stroke-width'] = getEffectiveStrokeWidth(this);
+        if (this.strokeAttenuation === false) {
+          // Keep the recorded line width in world units on every side, even
+          // under non-uniform parent scales.
+          changed['stroke-width'] = this._linewidth;
+          changed['vector-effect'] = 'non-scaling-stroke';
+        } else {
+          changed['stroke-width'] = getEffectiveStrokeWidth(this);
+        }
       }
 
       if (this._flagOpacity) {

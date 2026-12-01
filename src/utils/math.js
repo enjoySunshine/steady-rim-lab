@@ -161,39 +161,57 @@ function toFixed(v) {
  * @function
  * @param {Two.Path|Two.Group} object - The object to calculate effective stroke width for.
  * @param {Two.Matrix} [worldMatrix] - The world transformation matrix. If not provided, will be calculated.
- * @returns {Number} The effective stroke width. If `object.strokeAttenuation` is true, returns the original linewidth (scales with transforms). If false, returns a linewidth resolved apart from the transform.
- * @description Calculates the effective stroke width for an object. If `strokeAttenuation` is true, returns the original linewidth (which scales with transforms). If `strokeAttenuation` is false, returns a linewidth resolved apart from the transform.
+ * @returns {Number} The effective stroke width. If `object.strokeAttenuation` is true, returns the original linewidth (scales with transforms). If false, returns a linewidth resolved apart from the transform along its x axis.
+ * @description Calculates the effective stroke width for an object. If `strokeAttenuation` is true, returns the original linewidth (which scales with transforms). If false, returns a linewidth resolved apart from the transform. Use {@link Two.Utils.getEffectiveStrokeWidths} when the transform can be non-uniformly scaled.
  */
 function getEffectiveStrokeWidth(object, worldMatrix) {
+  return getEffectiveStrokeWidths(object, worldMatrix).x;
+}
+
+/**
+ * @name Two.Utils.getEffectiveStrokeWidths
+ * @function
+ * @param {Two.Path|Two.Group} object - The object to calculate effective stroke widths for.
+ * @param {Two.Matrix} [worldMatrix] - The world transformation matrix. If not provided, will be calculated.
+ * @returns {Object} An object with `x` and `y` local-space line widths. If `object.strokeAttenuation` is true, both equal the original linewidth (the stroke scales with transforms). If false, each axis is divided by that axis's world scale, so the rendered stroke keeps the recorded line width in world units on every side.
+ * @description Calculates the per-axis effective stroke widths for an object. Non-uniform scales are compensated on each axis independently instead of collapsing onto the largest scale.
+ */
+function getEffectiveStrokeWidths(object, worldMatrix) {
   const linewidth = object._linewidth;
-  
-  // If strokeAttenuation is true (default), return original linewidth (scales with transforms)
+
+  // If strokeAttenuation is true (default), keep the original linewidth so
+  // the stroke scales with the transform.
   if (object.strokeAttenuation) {
-    return linewidth;
+    return { x: linewidth, y: linewidth };
   }
-  
+
   // Calculate world matrix if not provided
   if (!worldMatrix) {
     worldMatrix = object.worldMatrix || getComputedMatrix(object);
   }
-  
-  // Decompose matrix to get scale
+
+  // Decompose matrix to get the per-axis scales
   const decomposed = decomposeMatrix(
     worldMatrix.elements[0],
-    worldMatrix.elements[3], 
+    worldMatrix.elements[3],
     worldMatrix.elements[1],
     worldMatrix.elements[4],
     worldMatrix.elements[2],
     worldMatrix.elements[5]
   );
-  
-  const scale = Math.max(Math.abs(decomposed.scaleX), Math.abs(decomposed.scaleY));
-  
-  return scale > 0 ? linewidth / scale : linewidth;
+
+  const scaleX = Math.abs(decomposed.scaleX);
+  const scaleY = Math.abs(decomposed.scaleY);
+
+  return {
+    x: scaleX > 0 ? linewidth / scaleX : linewidth,
+    y: scaleY > 0 ? linewidth / scaleY : linewidth,
+  };
 }
 
 
 export {
   decomposeMatrix, getComputedMatrix, getPoT, setMatrix, lerp, mod, NumArray,
-  toFixed, getEffectiveStrokeWidth, TWO_PI, HALF_PI
+  toFixed, getEffectiveStrokeWidth, getEffectiveStrokeWidths,
+  TWO_PI, HALF_PI
 };

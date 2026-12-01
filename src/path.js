@@ -1,7 +1,12 @@
 import { bindEffects, disposeEffects } from './utils/effects.js';
 import { Commands } from './utils/path-commands.js';
 import { Collection } from './collection.js';
-import { lerp, mod, decomposeMatrix } from './utils/math.js';
+import {
+  lerp,
+  mod,
+  decomposeMatrix,
+  getEffectiveStrokeWidths,
+} from './utils/math.js';
 import {
   getComponentOnCubicBezier,
   getCurveBoundingBox,
@@ -25,7 +30,7 @@ import { Matrix } from './matrix.js';
 import {
   buildPathHitParts,
   pointInPolygons,
-  distanceToSegments,
+  pointInPolygonBand,
   hasVisibleFill,
   hasVisibleStroke,
 } from './utils/hit-test.js';
@@ -715,7 +720,7 @@ export class Path extends Shape {
    * @description Return an object with top, left, right, bottom, width, and height parameters of the path.
    */
   getBoundingClientRect(shallow) {
-    let matrix, border, l, i, v0, v1;
+    let matrix, l, i, v0, v1;
 
     let left = Infinity,
       right = -Infinity,
@@ -727,14 +732,20 @@ export class Path extends Shape {
 
     matrix = shallow ? this.matrix : this.worldMatrix;
 
-    border = (this.linewidth || 0) / 2;
+    let borderX = 0,
+      borderY = 0;
     l = this._renderer.vertices.length;
 
     if (
       this.linewidth > 0 ||
       (this.stroke && !/(transparent|none)/i.test(this.stroke))
     ) {
-      if (this.matrix.manual) {
+      if (this.strokeAttenuation === false) {
+        // Stroke width is resolved apart from the transform: the recorded
+        // line width is the world-space thickness on every side.
+        borderX = (this.linewidth || 0) / 2;
+        borderY = borderX;
+      } else if (this.matrix.manual) {
         const { scaleX, scaleY } = decomposeMatrix(
           matrix.elements[0],
           matrix.elements[3],
@@ -744,13 +755,15 @@ export class Path extends Shape {
           matrix.elements[5]
         );
         if (typeof scaleX === 'number' && typeof scaleY === 'number') {
-          border = (Math.max(scaleX, scaleY) * (this.linewidth || 0)) / 2;
+          borderX = (Math.abs(scaleX) * (this.linewidth || 0)) / 2;
+          borderY = (Math.abs(scaleY) * (this.linewidth || 0)) / 2;
         }
+      } else if (typeof this.scale === 'number') {
+        borderX = borderY =
+          (Math.abs(this.scale) * (this.linewidth || 0)) / 2;
       } else {
-        border *=
-          typeof this.scale === 'number'
-            ? this.scale
-            : Math.max(this.scale.x, this.scale.y);
+        borderX = (Math.abs(this.scale.x) * (this.linewidth || 0)) / 2;
+        borderY = (Math.abs(this.scale.y) * (this.linewidth || 0)) / 2;
       }
     }
 
@@ -806,22 +819,22 @@ export class Path extends Shape {
 
         const bb = getCurveBoundingBox(v0x, v0y, c0x, c0y, c1x, c1y, v1x, v1y);
 
-        top = min(bb.min.y - border, top);
-        left = min(bb.min.x - border, left);
-        right = max(bb.max.x + border, right);
-        bottom = max(bb.max.y + border, bottom);
+        top = min(bb.min.y - borderY, top);
+        left = min(bb.min.x - borderX, left);
+        right = max(bb.max.x + borderX, right);
+        bottom = max(bb.max.y + borderY, bottom);
       } else {
         if (i <= 1) {
-          top = min(v0y - border, top);
-          left = min(v0x - border, left);
-          right = max(v0x + border, right);
-          bottom = max(v0y + border, bottom);
+          top = min(v0y - borderY, top);
+          left = min(v0x - borderX, left);
+          right = max(v0x + borderX, right);
+          bottom = max(v0y + borderY, bottom);
         }
 
-        top = min(v1y - border, top);
-        left = min(v1x - border, left);
-        right = max(v1x + border, right);
-        bottom = max(v1y + border, bottom);
+        top = min(v1y - borderY, top);
+        left = min(v1x - borderX, left);
+        right = max(v1x + borderX, right);
+        bottom = max(v1y + borderY, bottom);
       }
     }
 
@@ -909,9 +922,73 @@ export class Path extends Shape {
     if (strokeTest && segments.length > 0) {
       const linewidth = typeof this.linewidth === 'number' ? this.linewidth : 0;
       if (linewidth > 0) {
-        const distance = distanceToSegments(segments, localX, localY);
-        if (distance <= linewidth / 2 + tolerance) {
-          return true;
+        // Resolve the stroke in the path's own coordinate space so the hit
+        // footprint matches the rendered stroke, including non-uniform scales
+        // and strokes resolved apart from the transform
+        // (strokeAttenuation = false).
+        const localWidths = getEffectiveStrokeWidths(this, matrix);
+        const localHalfX = Math.abs(localWidths.x) / 2;
+        const localHalfY = Math.abs(localWidths.y) / 2;
+        const localToleranceX =
+          Math.abs(matrix.elements[0]) > Number.EPSILON
+            ? tolerance / Math.abs(matrix.elements[0])
+            : 0;
+        const localToleranceY =
+          Math.abs(matrix.elements[4]) > Number.EPSILON
+            ? tolerance / Math.abs(matrix.elements[4])
+            : 0;
+        const outerX = localHalfX + localToleranceX;
+        const outerY = localHalfY + localToleranceY;
+        const innerX = Math.max(localHalfX - localToleranceX, 0);
+        const innerY = Math.max(localHalfY - localToleranceY, 0);
+        const isClosed = !!(this._closed || this.closed);
+
+        if (isClosed && polygons.length > 0) {
+          // Closed shapes render with mitered joins: model the stroke as the
+          // expanded polygon minus the eroded polygon. This keeps sharp
+          // corners instead of round segment caps.
+          if (
+            pointInPolygonBand(
+              polygons,
+              localX,
+              localY,
+              outerX,
+              outerY,
+              innerX,
+              innerY
+            )
+          ) {
+            return true;
+          }
+        } else {
+          // Open paths: per-axis box band around each segment.
+          let hit = false;
+          for (let s = 0; s < segments.length && !hit; s++) {
+            const segment = segments[s];
+            const dx = segment.b.x - segment.a.x;
+            const dy = segment.b.y - segment.a.y;
+            const lengthSq = dx * dx + dy * dy;
+            let t = 0;
+            if (lengthSq > Number.EPSILON) {
+              t =
+                ((localX - segment.a.x) * dx +
+                  (localY - segment.a.y) * dy) /
+                lengthSq;
+              if (t < 0) t = 0;
+              else if (t > 1) t = 1;
+            }
+            const closestX = segment.a.x + t * dx;
+            const closestY = segment.a.y + t * dy;
+            if (
+              Math.abs(localX - closestX) <= outerX &&
+              Math.abs(localY - closestY) <= outerY
+            ) {
+              hit = true;
+            }
+          }
+          if (hit) {
+            return true;
+          }
         }
       }
     }

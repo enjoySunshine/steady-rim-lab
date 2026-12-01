@@ -7,6 +7,7 @@ import {
   NumArray,
   TWO_PI,
   getEffectiveStrokeWidth,
+  getEffectiveStrokeWidths,
 } from '../utils/math.js';
 import { shaders } from '../utils/shaders.js';
 import { Events } from '../events.js';
@@ -185,6 +186,7 @@ const webgl = {
     updateCanvas: function (gl, elem) {
       let prev, a, c, ux, uy, vx, vy, ar, bl, br, cl, x, y;
       let isOffset;
+      let strokeCompensated = false;
 
       const commands = elem._renderer.vertices;
       const canvas = this.canvas;
@@ -242,7 +244,15 @@ const webgl = {
           ctx.strokeStyle = stroke._renderer.effect;
         }
         if (linewidth) {
-          ctx.lineWidth = getEffectiveStrokeWidth(elem);
+          const widths = getEffectiveStrokeWidths(elem);
+          ctx.lineWidth = widths.x;
+          if (widths.y !== widths.x) {
+            // Non-uniform "scale strokes off": counter-scale the local line
+            // width per axis so every side renders at the recorded width.
+            ctx.save();
+            ctx.scale(1, widths.y / widths.x);
+            strokeCompensated = true;
+          }
         }
         if (miter) {
           ctx.miterLimit = miter;
@@ -401,6 +411,9 @@ const webgl = {
           ctx.translate(-stroke._renderer.offset.x, -stroke._renderer.offset.y);
           ctx.scale(stroke._renderer.scale.x, stroke._renderer.scale.y);
           ctx.lineWidth = linewidth / stroke._renderer.scale.x;
+        } else if (strokeCompensated) {
+          // Restore the per-axis stroke compensation applied above.
+          isOffset = true;
         }
         ctx.stroke();
         if (isOffset) {
